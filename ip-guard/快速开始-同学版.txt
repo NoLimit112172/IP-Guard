@@ -1,4 +1,4 @@
-﻿IP-Guard 2.1 使用说明
+﻿IP-Guard 2.1.1 使用说明
 
 将全部文件解压到独立的本地目录，建议使用受保护的 NTFS 目录。需要 Windows PowerShell 5.1 和安装在 Program Files 下的 Node.js。
 

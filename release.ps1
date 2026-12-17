@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 $source = Join-Path $PSScriptRoot 'ip-guard'
-$target = Join-Path $PSScriptRoot 'IP-Guard-2.1.zip'
+$target = Join-Path $PSScriptRoot 'IP-Guard-2.1.1.zip'
 $files = @(
     'check.cmd'
     'checks.ps1'
@@ -69,4 +69,4 @@ try {
     $outFile = [IO.File]::Open($target, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
     try { $buffer.WriteTo($outFile) } finally { $outFile.Dispose() }
 } finally { $buffer.Dispose() }
-Write-Host '已生成 IP-Guard-2.1.zip'
+Write-Host '已生成 IP-Guard-2.1.1.zip'
