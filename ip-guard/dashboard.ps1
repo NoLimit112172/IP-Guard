@@ -119,6 +119,7 @@ function Get-Snapshot {
     dns = $j.dns; webrtc = $j.webrtc; enforcement = [string]$j.enforcement
     enforcementError = [string]$j.enforcementError; firewall = $j.firewall
     running = $false; waiting = $false; startupTimeout = $false; stale = $true
+    recoveryGoal = $j.recoveryGoal
     manual = [bool]$j.manual; reasons = @($j.reasons | Where-Object { $_ }); okStreak = [int]$j.okStreak; legacy = $null -ne $j -and -not $j.verdict
   }
   if (-not $s.firewall) { $s.firewall = Read-PanelJson $FirewallFile }
@@ -178,8 +179,10 @@ function Get-PanelSummary($s) {
     $tone = 'bad'
     $title = $(if ($s.enforcement -eq 'blocked') { '已熔断' } else { '熔断待核实' })
     $sub = '等待新的检测结果'
-    if ($Cfg.autoRecover.enabled -and $Cfg.autoRecover.okChecks) {
-      $sub = '恢复检查已通过 ' + $s.okStreak + ' / ' + $Cfg.autoRecover.okChecks + ' 轮'
+    $goal = $Cfg.autoRecover.okChecks
+    if (($s.recoveryGoal -is [int] -or $s.recoveryGoal -is [long]) -and $s.recoveryGoal -gt 0) { $goal = $s.recoveryGoal }
+    if ($Cfg.autoRecover.enabled -and $goal) {
+      $sub = '恢复检查已通过 ' + $s.okStreak + ' / ' + $goal + ' 轮'
     }
     if ($s.stale) { $sub = '检测结果已过期，等待复查' }
   } elseif ($s.waiting) {
@@ -454,7 +457,7 @@ $xaml = @'
           </Canvas>
         </Viewbox>
         <TextBlock FontSize="22" Text="IP-Guard" FontWeight="Bold" VerticalAlignment="Center"/>
-        <TextBlock x:Name="Version" Text="v2.0" Style="{StaticResource Fine}" Foreground="#8295AF" Margin="9,5,0,0"/>
+        <TextBlock x:Name="Version" Text="v2.1" Style="{StaticResource Fine}" Foreground="#8295AF" Margin="9,5,0,0"/>
       </StackPanel>
       <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
         <Button x:Name="BtnPrivate" Style="{StaticResource Ghost}" Content="显示 IP" Margin="0,0,10,0"
@@ -931,6 +934,10 @@ function Get-FirewallRow($fw) {
     default { return @($text, '未知', $B_ORANGE) }
   }
 }
+function Get-PanelWarnings($warnings) {
+  if (-not @($warnings -match '^CLAUDE_RETRY:').Count) { return $warnings }
+  return ($warnings -notmatch '^(?:PROBE_FAIL:\s*claude\s*$|COVERAGE:)')
+}
 function Render {
   $s = Get-Snapshot
   $view = Get-PanelSummary $s
@@ -1008,7 +1015,7 @@ function Render {
   $troubles=@($s.problems)
   if($s.enforcementError){$troubles+=$s.enforcementError}
   if($s.blocked -and !$troubles.Count -and $s.reasons){$troubles+=@($s.reasons)}
-  $notes=@($troubles)+@($s.warnings)
+  $notes=@($troubles)+@(Get-PanelWarnings $s.warnings)
   $shown=@{}
   foreach($issue in $notes){
     if(!$issue){continue}

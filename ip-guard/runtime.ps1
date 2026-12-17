@@ -1,4 +1,4 @@
-﻿# IP-Guard 2.0. Functions that can change the system are only invoked by the controller.
+﻿# IP-Guard 2.1. Functions that can change the system are only invoked by the controller.
 function Write-GuardJson($path,$value) {
   $tmp=$path+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
   try {
@@ -37,6 +37,7 @@ function Read-GuardJson($path) {
   }
 }
 function Get-GuardState {
+  # The on-disk state format remains compatible with 2.0.
   $s=@{version='2.0';blocked=$false;manual=$false;since='';reasons=@();okStreak=0;failStreak=0;lastCheck='';lastVerdictOk=$false;lastProblems=@();warnings=@();probes=@();dns=$null;webrtc=$null;verdict='unknown';enforcement='clear';enforcementError='';lastVerified='';firewall=$null;route='';lastAttempt='';lastComplete=''}
   try {
     $j=Read-GuardJson $script:StateFile
@@ -152,6 +153,12 @@ function Sync-Enforcement($s,[bool]$desired,[string]$origin) {
 }
 function Set-GuardBlock($s,[bool]$block,[string]$origin) {
   if($script:Preview){return}
+  if($block -and !$s.blocked){
+    # Discard workers started before a watchdog block.
+    $s.actionId=[guid]::NewGuid().ToString('N')
+    $s.okStreak=0
+  }
+  $s.recoveryGoal=if($block){(Get-RecoveryPolicy $s).goal}else{0}
   $s.enforcement='pending'
   $s.pendingClear=(!$block)
   if($block){
@@ -178,7 +185,52 @@ function Get-AgeSeconds($ts){
   if(!$ts){return 1e9}
   try{return ((Get-Date)-[datetime]::Parse([string]$ts)).TotalSeconds}catch{return 1e9}
 }
+function Test-AvailabilityBlock($s){
+  if($s.manual -or @($s.reasons).Count -eq 0){return $false}
+  foreach($r in @($s.reasons)){
+    if($r -notmatch '^(CLAUDE_UNREACHABLE|STALE|TUNNEL_DOWN):'){return $false}
+  }
+  return $true
+}
+function Get-RecoveryPolicy($s){
+  $cfg=$script:Cfg.autoRecover
+  $goal=[Math]::Max(1,[int]$cfg.okChecks)
+  $seconds=[Math]::Max(0,[int]$cfg.minBlockSec)
+  if((Test-AvailabilityBlock $s) -and [int]$cfg.unavailableOkChecks -ge 2 -and [int]$cfg.unavailableMinBlockSec -gt 0){
+    $goal=[int]$cfg.unavailableOkChecks
+    $seconds=[int]$cfg.unavailableMinBlockSec
+  }
+  return @{goal=$goal;seconds=$seconds}
+}
+function Get-ProbeRetryDelay {
+  $delay=[int]$script:Cfg.failClosed.retryAfterSec
+  if($delay -lt 1){return 12}
+  return [Math]::Max(3,[Math]::Min(30,$delay))
+}
+function Test-InFlightGrace($s,$job,$age,$limit){
+  # Only bridge the active recheck after a single missing Claude result.
+  # Never move lastVerified or extend past the one-round hard deadline.
+  if(!$job -or $s.failStreak -ne 1 -or $age -le $limit -or
+      $age -gt ($limit+[int]$script:Cfg.roundTimeoutSec) -or $s.enforcement -ne 'clear' -or
+      $s.firewall.status -ne 'ok' -or $s.lastProblems.Count -or
+      $s.verdict -ne 'unknown' -or [string]$s.actionId -ne [string]$job.id){return $false}
+  $elapsed=((Get-Date)-$job.start).TotalSeconds
+  if($elapsed -lt 0 -or $elapsed -gt $job.limit){return $false}
+  $fwAge=Get-AgeSeconds $s.firewall.ts
+  if($fwAge -lt -5 -or $fwAge -gt ([int]$script:Cfg.firewallCheckSec+30)){return $false}
+  if(!($s.firewall.ipv4 -and $s.firewall.ipv6 -and $s.firewall.udp)){return $false}
+  if(@($s.warnings | Where-Object {$_ -notmatch '^(PROBE_FAIL: claude$|COVERAGE:|CLAUDE_RETRY:)'}).Count){return $false}
+  if($script:Cfg.dns.enabled -and $s.dns.status -ne 'ok'){return $false}
+  if($script:Cfg.webrtc.enabled -and $s.webrtc.status -ne 'protected' -and !(Test-VerifiedReject $s.webrtc)){return $false}
+  $good=@($s.probes | Where-Object {$_.ok -and $_.ip -and !$_.fallback})
+  return ($good.Count -ge 2 -and @($good.ip | Select-Object -Unique).Count -eq 1)
+}
 function Get-GuardDecision($s,$v) {
+  # Controller only. Multiple HTTP attempts in one worker share one ID.
+  if($v.roundId -and $v.roundId -eq $s.lastRoundId){return 'hold'}
+  if($v.roundId){$s.lastRoundId=[string]$v.roundId}
+  $sameRoute=($s.route -eq $v.route)
+  $previousAge=Get-AgeSeconds $s.lastComplete
   $s.lastCheck=$v.ts;$s.lastAttempt=$v.ts;$s.lastComplete=(Get-Date).ToString('o')
   $s.lastProblems=@($v.problems);$s.warnings=@($v.warnings);$s.route=$v.route
   $s.probes=@($v.probes);$s.dns=$v.dns;$s.webrtc=$v.webrtc
@@ -195,29 +247,62 @@ function Get-GuardDecision($s,$v) {
       $sample=$v.$name
       $needed=if($name -eq 'dns'){'ok'}else{'protected'}
       $sec=Get-AgeSeconds $sample.ts
-      $verified=($sample.status -eq $needed -or ($name -eq 'webrtc' -and (Test-VerifiedReject $sample)))
+      if($name -eq 'dns'){
+        $verified=($sample.enabled -eq $true -and $sample.status -eq $needed -and $sample.servers -and !$sample.bad)
+      }else{
+        $verified=($sample.enabled -eq $true -and $sample.status -eq $needed -and $sample.ip -and
+                   $sample.ip -in @($v.probes | Where-Object {$_.ok} | ForEach-Object {$_.ip}))
+        if(!$verified){$verified=Test-VerifiedReject $sample}
+      }
       if(!$verified -or $sec -lt -5 -or $sec -gt [int]$policy.intervalSec -or ($s.blocked -and $sec -gt ($age+1))){$invalid=$true}
     }
+    $addresses=@($v.probes | Where-Object {$_.ok -and $_.ip} | ForEach-Object {$_.ip} | Select-Object -Unique)
+    if($addresses.Count -ne 1 -or !(Test-IsPublicIp $addresses[0]) -or
+       @($v.probes | Where-Object {$_.ok -and !$_.ip}).Count){$invalid=$true}
     if($invalid){$s.verdict='unknown';$s.warnings+= 'INCOMPLETE: 检测项缺失或过期'}
   }
   if(@($v.problems).Count -gt 0){$s.verdict='fail'}
   $s.lastVerdictOk=($s.verdict -eq 'pass')
   if($v.criticalOk -and !$criticalMissing -and $age -ge -5 -and $age -le [int]$script:Cfg.failClosed.staleSec){$s.lastVerified=$s.lastComplete}
   $allDown=(@($v.problems).Count -eq 1 -and $v.problems[0] -like 'TUNNEL_DOWN*')
-  if($allDown){$s.failStreak=[int]$s.failStreak+1}else{$s.failStreak=0}
+  $confirmed=(@($v.problems).Count -gt 0 -and !$allDown)
+  $fresh=($age -ge -5 -and $age -le [int]$script:Cfg.failClosed.staleSec)
+  $noClaude=(@($v.probes | Where-Object {$_.name -eq 'claude' -and $false.Equals($_.ok) -and !$_.fallback}).Count -gt 0 -and 'claude' -notin $names)
+  $loss=($fresh -and !$confirmed -and ($allDown -or $noClaude))
+  if(!$sameRoute -or $previousAge -gt [int]$script:Cfg.failClosed.staleSec -or $previousAge -lt -5){$s.failStreak=0}
+  $threshold=[Math]::Max(1,[int]$script:Cfg.failClosed.consecutiveFailures)
+  if($loss){$s.failStreak=[Math]::Min($threshold,([int]$s.failStreak+1))}else{$s.failStreak=0}
   if(!$s.lastVerdictOk){
     $s.okStreak=0
-    if($s.verdict -ne 'fail'){return 'hold'}
-    if($allDown -and $s.failStreak -lt [Math]::Max(1,[int]$script:Cfg.failClosed.consecutiveFailures) -and !$s.blocked){return 'hold'}
-    $s.reasons=@($v.problems)
-    if(!$s.blocked -or $s.pendingClear){return 'block'}
-    return 'hold'
+    if($confirmed){
+      # A real leak overrides the short recovery policy, even during an outage.
+      if($s.blocked -and (Test-AvailabilityBlock $s)){$s.since=$s.lastComplete}
+      if(!$s.manual){$s.reasons=@($v.problems)}
+      $s.recoveryGoal=(Get-RecoveryPolicy $s).goal
+      if(!$s.blocked -or $s.pendingClear){return 'block'}
+      return 'hold'
+    }
+    if(!$loss -or $s.blocked){return 'hold'}
+    if($s.failStreak -lt $threshold){
+      $s.warnings+=('CLAUDE_RETRY: Claude 出口未确认，'+(Get-ProbeRetryDelay)+' 秒后独立复检（'+$s.failStreak+'/'+$threshold+'）')
+      return 'hold'
+    }
+    $s.verdict='fail'
+    if($allDown){$s.reasons=@($v.problems)}
+    else{
+      $s.reasons=@('CLAUDE_UNREACHABLE: Claude 出口连续 '+$threshold+' 轮无法验证，已触发保护')
+      $s.lastProblems=@($s.reasons)
+    }
+    $s.recoveryGoal=(Get-RecoveryPolicy $s).goal
+    return 'block'
   }
   if(!$s.blocked -or $s.manual){$s.okStreak=0;return 'hold'}
   if(!$s.since){$s.since=$s.lastComplete}
+  if((Get-AgeSeconds $s.since) -lt $age){$s.okStreak=0;return 'hold'}
   $s.okStreak=[int]$s.okStreak+1
-  $cfg=$script:Cfg.autoRecover
-  if($cfg.enabled -and $s.okStreak -ge [int]$cfg.okChecks -and (Get-AgeSeconds $s.since) -ge [int]$cfg.minBlockSec){return 'clear'}
+  $policy=Get-RecoveryPolicy $s
+  $s.recoveryGoal=$policy.goal
+  if($script:Cfg.autoRecover.enabled -and $s.okStreak -ge $policy.goal -and (Get-AgeSeconds $s.since) -ge $policy.seconds){return 'clear'}
   return 'hold'
 }
 function Apply-GuardVerdict($v) {
@@ -227,7 +312,13 @@ function Apply-GuardVerdict($v) {
   if($prev -ne $s.verdict -or $s.blocked -or $s.verdict -ne 'pass' -or $s.warnings.Count){
     $count=@($s.probes | Where-Object {$_.ok}).Count
     $why=@(@($s.warnings)+@($s.lastProblems) | ForEach-Object {($_ -split ':')[0]})
-    Write-Log ("CHECK "+$s.verdict+" paths="+$s.route+" probes="+$count+'/'+$s.probes.Count+" okStreak="+$s.okStreak+" "+($why -join ','))
+    $probe=@($s.probes | Where-Object {$_.name -eq 'claude'}) | Select-Object -First 1
+    $detail=''
+    if($probe -and !$probe.ok){
+      $detail=' claudeMiss='+$s.failStreak+' tries='+[int]$probe.attempts+' elapsedMs='+[int]$probe.elapsedMs
+      if($null -ne $probe.curlExit){$detail+=' curlExit='+[int]$probe.curlExit}
+    }
+    Write-Log ("CHECK "+$s.verdict+" paths="+$s.route+" probes="+$count+'/'+$s.probes.Count+" okStreak="+$s.okStreak+" "+($why -join ',')+$detail)
   }
   if($decision -eq 'block'){Set-GuardBlock $s $true 'auto'}
   elseif($decision -eq 'clear'){Set-GuardBlock $s $false 'auto'}

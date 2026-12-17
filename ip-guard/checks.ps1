@@ -30,7 +30,7 @@ function Invoke-Curl([string]$url,[int]$timeoutSec=8,[string]$resolveHost='',[st
     $timeoutSec=[Math]::Min($timeoutSec,[int][Math]::Floor(($script:RoundDeadline-(Get-Date)).TotalSeconds))
     if($timeoutSec -le 0){return ''}
   }
-  $a=@('-q','--silent','--fail','--proto','=https','--proto-redir','=https','--connect-timeout','7','--max-time',[string]$timeoutSec,'--max-filesize','1048576')
+  $a=@('-q','--silent','--fail','--proto','=https','--proto-redir','=https','--connect-timeout',$(if($url -ceq 'https://claude.ai/cdn-cgi/trace'){'9'}else{'7'}),'--max-time',[string]$timeoutSec,'--max-filesize','1048576')
   if($script:Route -eq 'proxy' -and !$script:Proxy){throw '缺少预期的系统代理'}
   if($ClaudeRecovery){
     if($url -cne 'https://claude.ai/cdn-cgi/trace' -or $script:Route -ne 'proxy' -or !$script:Proxy -or
@@ -46,6 +46,7 @@ function Invoke-Curl([string]$url,[int]$timeoutSec=8,[string]$resolveHost='',[st
   try {
     $ErrorActionPreference='Continue'
     $out=& (Join-Path $env:SystemRoot 'System32\curl.exe') @a 2>$null
+    $script:LastCurlExit=[int]$LASTEXITCODE
     if ($LASTEXITCODE -eq 0){return ($out -join $script:Nl)}
   } finally {$ErrorActionPreference=$prev}
   return ''
@@ -123,7 +124,16 @@ function Get-GeoBatch([string[]]$ips) {
   $uniq = @($ips | Where-Object { $_ } | Select-Object -Unique)
   $todo = @($uniq | Where-Object { -not $Script:GeoCache.ContainsKey($_) })
   if ($todo.Count -gt 0) {
-    $txt = Invoke-Curl ('https://ip.net.coffee/api/geoip-batch?ips=' + ($todo -join ',')) 10
+    $endpoint='https://ip.net.coffee/api/geoip-batch?ips=' + ($todo -join ',')
+    $script:LastCurlExit=$null
+    $txt=Invoke-Curl $endpoint 10
+    # Retry the very same lookup once on a transport failure only. Never
+    # replace a real response or extend the existing round deadline.
+    if(!$txt -and $script:LastCurlExit -in @(28,35,52,55,56) -and $script:RoundDeadline -and
+        ($script:RoundDeadline-(Get-Date)).TotalSeconds -ge 9){
+      Start-Sleep -Milliseconds 400
+      $txt=Invoke-Curl $endpoint 8
+    }
     if ($txt) {
       try {
         $j = $txt | ConvertFrom-Json
@@ -258,7 +268,7 @@ function Test-SampleDue($sample,[int]$seconds) {
   try {$age=((Get-Date)-[datetime]::Parse([string]$sample.ts)).TotalSeconds; return ($age -lt 0 -or $age -ge $seconds)}catch{return $true}
 }
 function New-UnknownVerdict([string]$why) {
-  return @{ts=(Get-Date).ToString('o');ok=$false;verdict='unknown';probes=@();problems=@();warnings=@($why);dns=$null;webrtc=$null;criticalOk=$false;route='unknown'}
+  return @{roundId=[guid]::NewGuid().ToString('N');ts=(Get-Date).ToString('o');ok=$false;verdict='unknown';probes=@();problems=@();warnings=@($why);dns=$null;webrtc=$null;criticalOk=$false;route='unknown'}
 }
 
 function Invoke-ExitProbe($p,$required,$blockedNow,$timeout) {
@@ -266,7 +276,13 @@ function Invoke-ExitProbe($p,$required,$blockedNow,$timeout) {
     $canRecover=($blockedNow -and $p.name -eq 'claude' -and $p.kind -eq 'trace' -and
       $p.url -ceq 'https://claude.ai/cdn-cgi/trace' -and $script:Route -eq 'proxy' -and
       $script:Proxy -and ([uri]$script:Proxy).Scheme -eq 'http' -and ([uri]$script:Proxy).IsLoopback)
-    $followFlag=($p.follow -ne $false)
+    $claudeTrace=($p.name -eq 'claude' -and $p.kind -eq 'trace' -and $p.url -ceq 'https://claude.ai/cdn-cgi/trace')
+    if($claudeTrace -and [int]$script:Cfg.failClosed.claudeTimeoutSec -gt 0){
+      $timeout=[Math]::Max(2,[Math]::Min(12,[int]$script:Cfg.failClosed.claudeTimeoutSec))
+    }
+    $followFlag=($p.follow -ne $false -and !$claudeTrace)
+    $entry.attempts=0;$entry.curlExit=$null
+    $timer=[Diagnostics.Stopwatch]::StartNew()
     $rh='';$dohIp=''
     if($blockedNow -and $p.resolve -and !$script:Proxy) {
       $rh=[string]$p.resolve
@@ -279,6 +295,9 @@ function Invoke-ExitProbe($p,$required,$blockedNow,$timeout) {
     $attempt=0
     foreach($url in $urls){
       $attempt++
+      if($claudeTrace -and $attempt -gt 1 -and !$canRecover){Start-Sleep -Milliseconds 1100}
+      $script:LastCurlExit=$null
+      $entry.attempts=$attempt
       $entry.url=$url
       $entry.fallback=($url -ne $p.url)
       if($canRecover -and $attempt -eq 2){
@@ -289,10 +308,11 @@ function Invoke-ExitProbe($p,$required,$blockedNow,$timeout) {
       }else{
         $txt=Invoke-Curl $url $timeout $rh $dohIp @() ($followFlag -and !$canRecover)
       }
+      $entry.curlExit=$script:LastCurlExit
       if(!$txt){continue}
       if($p.kind -eq 'trace'){
         $h=ConvertFrom-Trace $txt
-        if($canRecover -and $h['h'] -ne 'claude.ai'){continue}
+        if($claudeTrace -and $h['h'] -ne 'claude.ai'){continue}
         $ip=[string]$h['ip']
         if($h['loc'] -match '^[A-Za-z]{2}$'){$entry.loc=([string]$h['loc']).ToUpperInvariant()}
       }else{
@@ -302,9 +322,27 @@ function Invoke-ExitProbe($p,$required,$blockedNow,$timeout) {
       if((Test-IsPublicIp $ip) -or (Test-IsIPv6 $ip)){$entry.ip=$ip;$entry.ok=$true;$entry.recovery=($canRecover -and $attempt -eq 2);break}
     }
 
+  $entry.elapsedMs=$timer.ElapsedMilliseconds
   return $entry
 }
-function Invoke-ExitGroup($required,$blockedNow,$timeout){
+# Persist only non-passing evidence. A late auxiliary timeout cannot turn a
+# known Claude miss into an empty round, or invalidate a confirmed leak.
+function Save-CheckEvidence($sample){
+  if(!$script:EvidenceFile){return}
+  $copy=$sample.Clone()
+  $copy.ok=$false;$copy.criticalOk=$false
+  $copy.urgent=($copy.problems.Count -gt 0)
+  if($copy.urgent){$copy.verdict='fail'}
+  else{$copy.verdict='unknown';$copy.warnings+= 'PARTIAL_CHECK: 辅助检查未完成'}
+  $script:SavedEvidence=$copy
+  Write-GuardJson $script:EvidenceFile $copy
+}
+function Get-ExitConflicts($good){
+  $ips=@($good | ForEach-Object {$_.ip} | Select-Object -Unique)
+  if($ips.Count -gt 1){'IP_MISMATCH: 出口不一致 '+(($good | ForEach-Object {$_.name}) -join ', ')}
+  if(@($ips | Where-Object {Test-IsIPv6 $_}).Count){'IPV6_EXIT: 观测到 IPv6 出口'}
+}
+function Invoke-ExitGroup($required,$blockedNow,$timeout,$round){
   $items=@($script:Cfg.probes | Where-Object {$_.enabled -ne $false})
   if($script:ProbeSerial){
     foreach($p in $items){Invoke-ExitProbe $p $required $blockedNow $timeout}
@@ -319,20 +357,37 @@ function Invoke-ExitGroup($required,$blockedNow,$timeout){
       $ps=[powershell]::Create()
       $ps.RunspacePool=$pool
       $work={
-        param($root,$cfg,$fixedProxy,$fixedRoute,$item,$need,$blocked,$sec)
+        param($root,$cfg,$fixedProxy,$fixedRoute,$item,$need,$blocked,$sec,$deadline)
         $ErrorActionPreference='Stop'
         . (Join-Path $root 'checks.ps1')
         $script:Cfg=$cfg;$script:Proxy=$fixedProxy;$script:Route=$fixedRoute
+        $script:RoundDeadline=$deadline
         Invoke-ExitProbe $item $need $blocked $sec
       }
-      [void]$ps.AddScript($work.ToString()).AddArgument($script:Root).AddArgument($script:Cfg).AddArgument($script:Proxy).AddArgument($script:Route).AddArgument($p).AddArgument($required).AddArgument($blockedNow).AddArgument($timeout)
+      [void]$ps.AddScript($work.ToString()).AddArgument($script:Root).AddArgument($script:Cfg).AddArgument($script:Proxy).AddArgument($script:Route).AddArgument($p).AddArgument($required).AddArgument($blockedNow).AddArgument($timeout).AddArgument($script:RoundDeadline)
       $jobs+=@{pipeline=$ps;token=$ps.BeginInvoke()}
     }
-    foreach($job in $jobs){
-      $entries=$job.pipeline.EndInvoke($job.token)
-      if($job.pipeline.HadErrors -or $entries.Count -ne 1){throw '并行检测异常'}
-      $entries[0]
+    $pending=$jobs.Count
+    $seen=@()
+    while($pending -gt 0){
+      foreach($job in $jobs){
+        if($job.answer -or !$job.token.IsCompleted){continue}
+        $entries=$job.pipeline.EndInvoke($job.token)
+        if($job.pipeline.HadErrors -or $entries.Count -ne 1){throw '并行检测异常'}
+        $job.answer=$entries[0];$pending--
+        if($round -and $job.answer.ok -and $job.answer.path -eq $script:Route){
+          $seen+=$job.answer
+          $conflicts=@(Get-ExitConflicts $seen)
+          if($conflicts.Count){
+            $early=$round.Clone();$early.probes=$seen;$early.problems=$conflicts
+            Save-CheckEvidence $early
+            return $seen
+          }
+        }
+      }
+      if($pending){Start-Sleep -Milliseconds 80}
     }
+    foreach($job in $jobs){$job.answer}
   }finally{
     foreach($job in $jobs){$job.pipeline.Dispose()}
     $pool.Dispose()
@@ -341,6 +396,7 @@ function Invoke-ExitGroup($required,$blockedNow,$timeout){
 
 function Invoke-FullCheck($prior,[switch]$Refresh) {
   $script:RoundDeadline=(Get-Date).AddSeconds([Math]::Max(8,([int]$script:Cfg.roundTimeoutSec - 4)))
+  $script:SavedEvidence=$null
   $v=New-UnknownVerdict ''
   $v.warnings=@()
   # In this worker only, remove inherited curl proxy overrides and NO_PROXY bypasses.
@@ -355,7 +411,7 @@ function Invoke-FullCheck($prior,[switch]$Refresh) {
   $blockedNow=[bool]$prior.blocked
   $mustRefresh=$Refresh -or $blockedNow -or $prior.criticalOk -ne $true -or $prior.route -ne $v.route
   $uncertain=$false
-  foreach($entry in @(Invoke-ExitGroup $required $blockedNow $timeout)){
+  foreach($entry in @(Invoke-ExitGroup $required $blockedNow $timeout $v)){
     if($entry.path -ne $script:Route){throw '探针路径与预期不符'}
     if(!$entry.ok){$v.warnings+=('PROBE_FAIL: '+$entry.name)}
     if($entry.fallback -and $entry.ok){$v.warnings+=('FALLBACK: '+$entry.name)}
@@ -370,9 +426,10 @@ function Invoke-FullCheck($prior,[switch]$Refresh) {
     $uncertain=$true
     $v.warnings+=('COVERAGE: 主探针不足，缺失必需项 '+($missing -join ','))
   }
-  if($ips.Count -gt 1){$v.problems+=('IP_MISMATCH: 出口不一致 '+(($good | ForEach-Object {$_.name}) -join ', '))}
+  $v.problems+=@(Get-ExitConflicts $good)
+  if($v.problems.Count){$v.verdict='fail';return $v}
+  if('claude' -in $missing){Save-CheckEvidence $v}
   foreach($ip in $ips){
-    if(Test-IsIPv6 $ip){$v.problems+='IPV6_EXIT: 观测到 IPv6 出口';continue}
     $g=Get-Geo $ip
     if(!$g.cc -or $g.cc -notmatch '^[a-z]{2}$'){$uncertain=$true;$v.warnings+='GEO_UNKNOWN: 地区未核实';continue}
     if(!(Test-CountryAllowed $g.cc)){$v.problems+='GEO: 出口地区不在允许列表'}
@@ -381,6 +438,12 @@ function Invoke-FullCheck($prior,[switch]$Refresh) {
   }
   $v.criticalOk=(!$uncertain -and !$v.problems.Count)
   if($v.problems.Count){$v.verdict='fail';return $v}
+  # After a second observed miss, the controller can block immediately.
+  # Geo and HTTP conflicts above always take precedence.
+  if(!$blockedNow -and 'claude' -in $missing -and $prior.failStreak -ge 1 -and $prior.route -eq $v.route){
+    $previousAge=Get-AgeSeconds $prior.lastComplete
+    if($previousAge -ge -5 -and $previousAge -le [int]$script:Cfg.failClosed.staleSec){return $v}
+  }
   $oldIps=@($prior.probes | Where-Object {$_.ok} | ForEach-Object {$_.ip} | Select-Object -Unique)
   if($oldIps.Count -ne 1 -or $ips[0] -ne $oldIps[0]){$mustRefresh=$true}
   # DNS and STUN are independent once the reference exits are known.
@@ -400,7 +463,7 @@ function Invoke-FullCheck($prior,[switch]$Refresh) {
     }
     if($script:Cfg.dns.enabled){
       if($mustRefresh -or (Test-SampleDue $prior.dns $script:Cfg.dns.intervalSec)){$v.dns=Test-DnsLeak}else{$v.dns=$prior.dns}
-      if($v.dns.status -eq 'leak'){$v.problems+='DNS_LEAK: 检测到规则禁止的解析器'}
+      if($v.dns.status -eq 'leak'){$v.problems+='DNS_LEAK: 检测到规则禁止的解析器';Save-CheckEvidence $v}
       elseif($v.dns.status -ne 'ok'){$uncertain=$true;$v.warnings+='DNS_UNKNOWN: 解析器或归属未能核实'}
     }
     if($script:Cfg.webrtc.enabled -and !$v.problems.Count){

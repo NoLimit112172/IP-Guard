@@ -74,10 +74,83 @@ try {
     $v=Invoke-FullCheck $s -Refresh
     Assert-IgTest ($v.verdict -eq 'fail' -and !$v.ok) $kind
   }
+  function Invoke-FixtureRound($state,$mode){
+    $script:mode=$mode
+    $sample=Invoke-FullCheck $state -Refresh
+    return Get-GuardDecision $state (ConvertFrom-Json -InputObject ($sample | ConvertTo-Json -Depth 10))
+  }
+  foreach($kind in 'mixed','forbidden','dnsbad','v6'){
+    $fresh=Get-GuardState
+    Assert-IgTest ((Invoke-FixtureRound $fresh $kind) -eq 'block' -and $fresh.recoveryGoal -eq 3) ('instant block '+$kind)
+  }
+  $t=Get-GuardState
+  Assert-IgTest ((Invoke-FixtureRound $t 'missing') -eq 'hold' -and $t.failStreak -eq 1 -and ($t.warnings -match 'CLAUDE_RETRY')) 'one incomplete Claude round'
+  Assert-IgTest ($t.probes[0].attempts -eq 2 -and !(Test-AvailabilityBlock $t)) 'two attempts are one check'
+  Assert-IgTest ((Invoke-FixtureRound $t 'pass') -eq 'hold' -and $t.failStreak -eq 0) 'recovery resets misses'
+  [void](Invoke-FixtureRound $t 'missing')
+  Assert-IgTest ((Invoke-FixtureRound $t 'mixed') -eq 'block') 'leak during retry'
+  $t=Get-GuardState
+  [void](Invoke-FixtureRound $t 'missing')
+  $t.route='system'
+  Assert-IgTest ((Invoke-FixtureRound $t 'missing') -eq 'hold' -and $t.failStreak -eq 1) 'do not combine routes'
+  $t.lastComplete=(Get-Date).AddMinutes(-10).ToString('o')
+  Assert-IgTest ((Invoke-FixtureRound $t 'missing') -eq 'hold' -and $t.failStreak -eq 1) 'do not combine stale samples'
+  $t.firewall=@{status='ok';ts=(Get-Date).ToString('o');ipv4=$true;ipv6=$true;udp=$true}
+  $t.probes+=@{name='third';ok=$true;ip='1.1.1.1'}
+  $job=@{start=(Get-Date);limit=45;id=$t.actionId}
+  Assert-IgTest (Test-InFlightGrace $t $job 182 180) 'bounded recheck time for matching exits'
+  Assert-IgTest (!(Test-InFlightGrace $t $job 226 180)) 'never extend beyond one round'
+  $t.firewall.ipv6=$false
+  Assert-IgTest (!(Test-InFlightGrace $t $job 182 180)) 'no grace if firewall incomplete'
+  $t.firewall.ipv6=$true
+  $t.probes[-1].ip='8.8.8.8'
+  Assert-IgTest (!(Test-InFlightGrace $t $job 182 180)) 'no grace for mismatched exits'
+  Assert-IgTest ((Invoke-FixtureRound $t 'missing') -eq 'block' -and $t.recoveryGoal -eq 2 -and $t.reasons[0] -like 'CLAUDE_UNREACHABLE:*') 'second Claude outage'
+  $t.blocked=$true;$t.since=(Get-Date).AddSeconds(-4).ToString('o')
+  foreach($i in 1..2){Assert-IgTest ((Invoke-FixtureRound $t 'pass') -eq 'hold') 'minimum availability hold'}
+  Assert-IgTest ((Invoke-FixtureRound $t 'stun') -eq 'hold' -and $t.okStreak -eq 0) 'unknown STUN stops auto clear'
+  $t.since=(Get-Date).AddSeconds(-46).ToString('o')
+  Assert-IgTest ((Invoke-FixtureRound $t 'pass') -eq 'hold') 'availability pass one'
+  Assert-IgTest ((Invoke-FixtureRound $t 'pass') -eq 'clear') 'availability pass two'
+  [void](Invoke-FixtureRound $t 'v6')
+  Assert-IgTest ($t.recoveryGoal -eq 3 -and (Get-AgeSeconds $t.since) -lt 4 -and $t.okStreak -eq 0) 'leak during availability block resets timer'
+  [void](Invoke-FixtureRound $t 'down')
+  Assert-IgTest (!(Test-AvailabilityBlock $t) -and (Get-RecoveryPolicy $t).seconds -eq 120) 'continued outage cannot downgrade leak'
+  $t=Get-GuardState
+  [void](Invoke-FixtureRound $t 'missing')
+  Assert-IgTest ((Invoke-FixtureRound $t 'down') -eq 'block') 'missing then all down'
+  $t=Get-GuardState
+  [void](Invoke-FixtureRound $t 'missing')
+  Assert-IgTest ((Get-GuardDecision $t (New-UnknownVerdict 'PROBE_TIMEOUT')) -eq 'hold' -and $t.failStreak -eq 0) 'no synthetic Claude sample'
+  & {
+    function Invoke-Curl($url,$limit,$rh,$ip,$headers,$follow){
+      if($follow -or $limit -ne 10){throw 'bad Claude trace request'}
+      return 'h=other.invalid'+[char]10+'ip=1.1.1.1'
+    }
+    function Start-Sleep {}
+    $item=@{name='claude';kind='trace';url='https://claude.ai/cdn-cgi/trace'}
+    $result=Invoke-ExitProbe $item @('claude') $false 8
+    Assert-IgTest (!$result.ok -and $result.attempts -eq 2) 'reject wrong trace host'
+  }
+  & {
+    $script:EvidenceFile=Join-Path $StateDir 'evidence.json'
+    $t=Get-GuardState
+    $script:mode='missing'
+    function Test-DnsLeak {throw 'auxiliary failure'}
+    try{[void](Invoke-FullCheck $t -Refresh)}catch{if($_.Exception.Message -ne 'auxiliary failure'){throw}}
+    $e=Read-GuardJson $script:EvidenceFile
+    Assert-IgTest ($e.verdict -eq 'unknown' -and !$e.urgent -and !$e.ok) 'checkpoint never passes'
+    Assert-IgTest ((Get-GuardDecision $t $e) -eq 'hold' -and $t.failStreak -eq 1) 'preserve HTTP miss before auxiliary failure'
+    Assert-IgTest ((Invoke-FixtureRound $t 'missing') -eq 'block') 'second miss bypasses stalled auxiliaries'
+    $script:EvidenceFile=$null
+  }
   $script:mode='down'
   $v=Invoke-FullCheck $s
   Assert-IgTest ((Get-GuardDecision $s $v) -eq 'hold') 'one failure'
+  Assert-IgTest ((Get-GuardDecision $s $v) -eq 'hold' -and $s.failStreak -eq 1) 'ignore duplicate round'
+  $v=Invoke-FullCheck $s
   Assert-IgTest ((Get-GuardDecision $s $v) -eq 'block') 'two failures'
+  $s.reasons=@('IP_MISMATCH: strict recovery fixture')
   $s.blocked=$true;$s.since=(Get-Date).AddMinutes(-5).ToString('o')
   $script:mode='missing'
   foreach($i in 1..4){
@@ -123,6 +196,26 @@ try {
   [void](Get-GuardDecision $s $v)
   $v=Invoke-FullCheck $s
   Assert-IgTest ($v.verdict -eq 'fail') 'confirmed UDP difference'
+  & {
+    $script:RoundDeadline=(Get-Date).AddSeconds(15)
+    $script:GeoCache=@{}
+    $script:batchAttempts=0
+    function Invoke-Curl($url){
+      $script:batchAttempts++
+      if($script:batchAttempts -eq 1){$script:LastCurlExit=35;return ''}
+      if($url -ne 'https://ip.net.coffee/api/geoip-batch?ips=1.1.1.1'){throw 'different lookup'}
+      return '{"1.1.1.1":{"country_code":"CN"}}'
+    }
+    $map=Get-GeoBatch @('1.1.1.1')
+    Assert-IgTest ($map['1.1.1.1'].cc -eq 'cn' -and $script:batchAttempts -eq 2) 'DNS transport retry preserves forbidden result'
+    $script:GeoCache=@{}
+    $script:batchAttempts=0;$script:RoundDeadline=(Get-Date).AddSeconds(5)
+    $map=Get-GeoBatch @('1.1.1.1')
+    Assert-IgTest (!$map.Count -and $script:batchAttempts -eq 1) 'no DNS retry over deadline'
+    $script:batchAttempts=1;$script:RoundDeadline=(Get-Date).AddSeconds(30)
+    $map=Get-GeoBatch @('1.1.1.1')
+    Assert-IgTest ($map['1.1.1.1'].cc -eq 'cn' -and $script:batchAttempts -eq 2) 'no second opinion after DNS evidence'
+  }
   # Test the real parallel dispatch with a local stub file. No network calls.
   $testScript=[IO.File]::ReadAllText((Join-Path $Root 'checks.ps1'))
   $start=$testScript.IndexOf('function Invoke-Curl(')
@@ -137,9 +230,15 @@ try {
   $reports=@(Invoke-ExitGroup @('claude') $false 5)
   Assert-IgTest ($reports.Count -eq 2) 'parallel probe count'
   Assert-IgTest (@($reports | Where-Object {$_.path -eq 'proxy' -and $_.ok}).Count -eq 2) 'retain selected proxy in workers'
-  Write-Host ("Guard tests passed: "+$script:total)
+  $script:EvidenceFile=Join-Path $StateDir 'evidence.json'
+  $stub=$stub.Replace('return "ip=1.1.1.1"', 'if($url -match "other"){return "ip=8.8.8.8"};return "ip=1.1.1.1"')
+  [IO.File]::WriteAllText((Join-Path $StateDir 'checks.ps1'),$testScript.Substring(0,$start)+$stub+[Environment]::NewLine+$testScript.Substring($end),[Text.UTF8Encoding]::new($true))
+  $v=Invoke-FullCheck $s -Refresh
+  $e=Read-GuardJson $script:EvidenceFile
+  Assert-IgTest ($e.urgent -and $e.verdict -eq 'fail' -and $e.roundId -eq $v.roundId -and $v.problems[0] -like 'IP_MISMATCH:*') 'publish urgent exit mismatch during parallel requests'
+  Write-Host ("Guard tests passed: " +$script:total)
 }finally{
-  foreach($file in @('state.json','hosts.backup','test-hosts.txt','test.log','checks.ps1')){
+  foreach($file in @('state.json','hosts.backup','test-hosts.txt','test.log','checks.ps1','evidence.json')){
     $path=Join-Path $StateDir $file
     if([IO.File]::Exists($path)){[IO.File]::Delete($path)}
   }

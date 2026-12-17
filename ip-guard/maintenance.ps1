@@ -116,7 +116,7 @@ function Start-IgRuntime {
     if ([IO.File]::GetLastWriteTimeUtc($heartbeat) -lt $started) { continue }
     try {
       $beat = [IO.File]::ReadAllText($heartbeat) | ConvertFrom-Json
-      if ($beat.version -eq '2.0' -and $beat.pid -and (Get-IgTask).State -eq 'Running') { return }
+      if ($beat.version -eq '2.1' -and $beat.pid -and (Get-IgTask).State -eq 'Running') { return }
     } catch { continue }
   }
   throw '未收到新的守护心跳，请检查计划任务和日志。'

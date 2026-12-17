@@ -6,7 +6,7 @@ $tokens = $null
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw $errors[0] }
-$wanted = @('Invoke-PanelBlock', 'Format-PanelValue', 'Get-PanelDate', 'Get-Snapshot', 'Test-PanelStunBlock', 'Get-PanelSummary', 'Get-DnsRow', 'Get-StunRow',
+$wanted = @('Invoke-PanelBlock', 'Format-PanelValue', 'Get-PanelDate', 'Get-Snapshot', 'Test-PanelStunBlock', 'Get-PanelWarnings', 'Get-PanelSummary', 'Get-DnsRow', 'Get-StunRow',
             'Get-CheckStamp', 'Get-FirewallRow', 'Get-ProbePath', 'Format-Verdict')
 $functions = $ast.FindAll({
   param($n)
@@ -99,6 +99,14 @@ Assert-Value $script:dispatched[0] 'mock-guard -Block'
 Assert-Panel 'ok' '本轮检测通过'
 $state.probes[0].ok = $false
 Assert-Panel 'warn' '数据不足'
+$state.warnings = @('PROBE_FAIL: claude','COVERAGE: 主探针不足','PROBE_FAIL: openai','DNS_UNKNOWN: 解析器未核实','CLAUDE_RETRY: 等待复检')
+$snapshot = Get-Snapshot
+Assert-Panel 'warn' '数据不足'
+Assert-Value (@(Get-PanelWarnings $snapshot.warnings) -join '|') 'PROBE_FAIL: openai|DNS_UNKNOWN: 解析器未核实|CLAUDE_RETRY: 等待复检'
+Assert-Value $snapshot.warnings.Count 5
+$state.warnings = @('PROBE_FAIL: claude','COVERAGE: 主探针不足')
+Assert-Value (@(Get-PanelWarnings $state.warnings) -join '|') 'PROBE_FAIL: claude|COVERAGE: 主探针不足'
+$state.warnings = @()
 $state.probes[0].ok = $true; $state.probes[0].fallback = $true
 Assert-Panel 'warn' '数据不足'
 $state.probes[0].fallback = $false; $state.verdict = 'unknown'
@@ -109,6 +117,22 @@ $state.blocked = $true; $state.enforcement = 'pending'
 Assert-Panel 'warn' '正在熔断'
 $state.enforcement = 'blocked'
 Assert-Panel 'bad' '已熔断'
+$state.lastProblems = @('CLAUDE_UNREACHABLE: 连续两轮失败')
+$state.okStreak = 1
+Assert-Value (Get-Snapshot).problems[0] 'CLAUDE_UNREACHABLE: 连续两轮失败'
+Assert-Value (Get-PanelSummary (Get-Snapshot)).sub '恢复检查已通过 1 / 3 轮'
+$state.recoveryGoal = 2
+Assert-Panel 'bad' '已熔断'
+Assert-Value (Get-PanelSummary (Get-Snapshot)).sub '恢复检查已通过 1 / 2 轮'
+$state.recoveryGoal = [long]3
+$Cfg.autoRecover.okChecks = 2
+Assert-Value (Get-PanelSummary (Get-Snapshot)).sub '恢复检查已通过 1 / 3 轮'
+$state.recoveryGoal = 0
+Assert-Value (Get-PanelSummary (Get-Snapshot)).sub '恢复检查已通过 1 / 2 轮'
+$Cfg.autoRecover.okChecks = 3
+$state.Remove('recoveryGoal')
+$state.okStreak = 0
+$state.lastProblems = @()
 $state.enforcement = 'error'; $state.enforcementError = 'fixture'
 Assert-Panel 'bad' '执行失败'
 $state.blocked = $false; $state.verdict = 'pass'; $state.enforcement = 'clear'; $state.enforcementError = ''

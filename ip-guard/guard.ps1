@@ -53,11 +53,17 @@ if($Status){
   exit 0
 }
 if($Once -or $OnceJson) {
-  try{$v=Invoke-FullCheck (Get-GuardState) -Refresh:($Refresh -or !$Worker)}
-  catch{$v=New-UnknownVerdict ('CHECK_ERROR: 检测失败，位置 '+$_.InvocationInfo.ScriptLineNumber+' '+$_.Exception.GetType().Name)}
   if($OnceJson){
     $dest=[IO.Path]::GetFullPath($OnceJson)
     if($dest -eq [IO.Path]::GetFullPath($script:StateFile) -or $dest -eq [IO.Path]::GetFullPath($script:HostsPath)){throw '检测输出与受保护文件冲突'}
+    if($Worker){$script:EvidenceFile=$dest}
+  }
+  try{$v=Invoke-FullCheck (Get-GuardState) -Refresh:($Refresh -or !$Worker)}
+  catch{
+    if($script:SavedEvidence){$v=$script:SavedEvidence}
+    else{$v=New-UnknownVerdict ('CHECK_ERROR: 检测失败，位置 '+$_.InvocationInfo.ScriptLineNumber+' '+$_.Exception.GetType().Name)}
+  }
+  if($OnceJson){
     Write-GuardJson $dest $v
   }
   if(!$Worker){
@@ -121,7 +127,7 @@ function Start-GuardJob([string]$kind,[bool]$force){
     $limit=25
   }
   $p=Start-Process -FilePath "$PSHOME\powershell.exe" -ArgumentList $argsText -WindowStyle Hidden -PassThru
-  return @{p=$p;out=$out;start=(Get-Date);limit=$limit;id=$id}
+  return @{kind=$kind;p=$p;out=$out;start=(Get-Date);limit=$limit;id=$id}
 }
 function Stop-GuardJob($job){
   if(!$job){return}
@@ -130,10 +136,22 @@ function Stop-GuardJob($job){
   if([IO.File]::Exists($job.out)){[IO.File]::Delete($job.out)}
 }
 function Test-JobDone($job){
-  return ($job -and ($job.p.HasExited -or ((Get-Date)-$job.start).TotalSeconds -ge $job.limit))
+  if(!$job){return $false}
+  if($job.p.HasExited -or ((Get-Date)-$job.start).TotalSeconds -ge $job.limit){return $true}
+  # A worker may already have confirmed a leak while slow requests are being disposed.
+  if($job.kind -eq 'probe' -and [IO.File]::Exists($job.out)){
+    try{$early=Read-GuardJson $job.out;return ($early.urgent -eq $true -and $early.verdict -eq 'fail')}catch{}
+  }
+  return $false
 }
 function Read-JobAnswer($job) {
-  try{if($job.p.HasExited){return Read-GuardJson $job.out}}catch{}
+  try{
+    if($job.p.HasExited){return Read-GuardJson $job.out}
+    if($job.kind -eq 'probe'){
+      $evidence=Read-GuardJson $job.out
+      if($evidence.verdict -in @('unknown','fail')){return $evidence}
+    }
+  }catch{}
   finally{Stop-GuardJob $job}
 }
 function Update-Watchdog {
@@ -166,6 +184,7 @@ function Update-Watchdog {
     $limit=[int]$script:Cfg.failClosed.staleSec
     $age=Get-AgeSeconds $s.lastVerified
     if(($now-$script:Started).TotalSeconds -gt $limit -and ($age -gt $limit -or $age -lt -5)){
+      if(Test-InFlightGrace $s $script:probe $age $limit){return}
       $s.reasons=@('STALE: 关键出口长时间未完成验证')
       $s.okStreak=0;$s.verdict='unknown';$s.lastVerdictOk=$false
       Set-GuardBlock $s $true 'stale'
@@ -183,7 +202,7 @@ if(!$owns){exit 0}
 $probe=$null;$audit=$null;$nextProbe=$script:Started;$nextAudit=$script:Started
 $lastTick=$script:Started;$net='';$force=$true
 try{
-  Write-Log 'IP-Guard 2.0 启动'
+  Write-Log 'IP-Guard 2.1 启动'
   Invoke-Locked {
     $s=Get-GuardState
     $s.okStreak=0;$s.failStreak=0;$s.verdict='unknown';$s.lastVerdictOk=$false
@@ -192,7 +211,7 @@ try{
   }
   while($true){
     $now=Get-Date
-    Write-GuardJson $script:Heartbeat @{ts=$now.ToString('o');startedAt=$script:Started.ToString('o');pid=$PID;version='2.0'}
+    Write-GuardJson $script:Heartbeat @{ts=$now.ToString('o');startedAt=$script:Started.ToString('o');pid=$PID;version='2.1'}
     $newNet=try{Get-NetworkKey}catch{'unavailable'}
     if(($net -and $newNet -ne $net) -or ($now-$lastTick).TotalSeconds -gt 15 -or $now -lt $lastTick){
       Write-Log '网络发生变化或系统唤醒，丢弃旧采样并复检' 'WARN'
@@ -212,19 +231,30 @@ try{
     }
     if(Test-JobDone $probe){
       $job=$probe;$probe=$null
+      $wasBlocked=(Get-GuardState).blocked
       $result=Read-JobAnswer $job
       if(!$result -or $result.verdict -notin @('pass','unknown','fail')){$result=New-UnknownVerdict 'PROBE_TIMEOUT: 整轮超时或探测进程退出'}
       Invoke-Locked {
         if([string](Get-GuardState).actionId -eq [string]$job.id){Apply-GuardVerdict $result}
-        else{Write-Log '手动操作后忽略早先启动的检测结果'}
+        else{Write-Log '保护状态已变化，忽略早先启动的检测结果'}
       }
-      # Retry promptly only after a complete positive recovery round. All thresholds still apply.
+      # Count independent rounds only. A retry does not extend lastVerified.
       $post=Get-GuardState
-      if($post.blocked -and !$post.manual -and $post.lastVerdictOk -and $post.okStreak -gt 0 -and
-         $post.okStreak -lt $script:Cfg.autoRecover.okChecks -and $script:Cfg.autoRecover.enabled){
-        $nextProbe=$now.AddSeconds(4);$force=$true
-      }elseif(!$post.blocked -and @($post.probes | Where-Object {$_.recovery}).Count){
-        $nextProbe=$now.AddSeconds(3);$force=$true
+      if(!$post.blocked -and $post.failStreak -eq 1){
+        $nextProbe=(Get-Date).AddSeconds((Get-ProbeRetryDelay))
+      }elseif($post.blocked -and !$post.manual -and $script:Cfg.autoRecover.enabled){
+        $policy=Get-RecoveryPolicy $post
+        if(!$wasBlocked -or ($post.lastVerdictOk -and $post.okStreak -gt 0)){
+          $delay=4
+          if($post.okStreak -ge $policy.goal){
+            $delay=[Math]::Min([double]$interval,[Math]::Max(2.0,($policy.seconds-(Get-AgeSeconds $post.since))))
+          }
+          $nextProbe=(Get-Date).AddSeconds($delay)
+        }elseif(Test-AvailabilityBlock $post){
+          $nextProbe=(Get-Date).AddSeconds([Math]::Min($interval,20))
+        }
+      }elseif(!$post.blocked -and ($wasBlocked -or @($post.probes | Where-Object {$_.recovery}).Count)){
+        $nextProbe=(Get-Date).AddSeconds(3);$force=$true
       }
     }
     Invoke-Locked {Update-Watchdog}
