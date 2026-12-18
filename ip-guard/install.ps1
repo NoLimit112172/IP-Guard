@@ -3,15 +3,23 @@
 param(
   [switch]$SkipBrowserPolicy, [switch]$ApplyBrowserPolicy,
   [switch]$ProtectDirectory, [switch]$NoStart,
+  [switch]$EnableClaudeFirewall, [switch]$DisableClaudeFirewall,
   [string]$ExpectedSid = ''
 )
 . (Join-Path $PSScriptRoot 'maintenance.ps1')
+. (Join-Path $igRoot 'firewall-task.ps1')
+if ($EnableClaudeFirewall -and $DisableClaudeFirewall) { throw '不能同时启用和关闭防火墙维护。' }
 if ($SkipBrowserPolicy -and $ApplyBrowserPolicy) { throw '浏览器策略选项不能同时启用。' }
 if (!$igAdmin) {
   $argsText = '-ExpectedSid ' + $igIdentity.User.Value
   if ($SkipBrowserPolicy) { $argsText += ' -SkipBrowserPolicy' }
   if ($ApplyBrowserPolicy) { $argsText += ' -ApplyBrowserPolicy' }
   if ($ProtectDirectory) { $argsText += ' -ProtectDirectory' }
+  if ($EnableClaudeFirewall) {
+    Write-Host '将限制 Claude Desktop 主程序仅连接本机。请先确认 Claude 使用本机回环代理。'
+    $argsText += ' -EnableClaudeFirewall'
+  }
+  if ($DisableClaudeFirewall) { $argsText += ' -DisableClaudeFirewall' }
   if ($NoStart) { $argsText += ' -NoStart' }
   Write-Host '正在请求管理员权限以安装守护任务。'
   if ($ProtectDirectory) { Write-Host '权限保护启用后，修改项目文件需要管理员权限。' }
@@ -23,6 +31,8 @@ if (!$igAdmin) {
       Start-Process -FilePath $igWscript -ArgumentList ('"' + (Join-Path $igRoot 'panel.vbs') + '" -Tray') -WindowStyle Hidden
     }
     Write-Host 'IP-Guard 安装完成。'
+    if ($EnableClaudeFirewall) { Write-Host '已启用 Claude IPv4 和 IPv6 防直连维护。请在面板核对防火墙，UDP 需单独配置。' }
+    if ($DisableClaudeFirewall) { Write-Host '已关闭本安装的自动补规则任务。' }
   }
   exit $code
 }
@@ -31,7 +41,7 @@ if ($ExpectedSid -and $igIdentity.User.Value -ne $ExpectedSid) { throw '请用�
 $stateDir = Join-Path $igRoot 'state'
 if (!(Test-Path -LiteralPath $stateDir)) { [void][IO.Directory]::CreateDirectory($stateDir) }
 $resultFile = Join-Path $stateDir 'install-result.json'
-$result = [ordered]@{ started=(Get-Date).ToString('o'); ok=$false; phase='preflight'; error=''; running=$false; protected=$false; rollback=@() }
+$result = [ordered]@{ started=(Get-Date).ToString('o'); ok=$false; phase='preflight'; error=''; running=$false; protected=$false; firewallSync=$false; rollback=@() }
 function Write-IgResult {
   [IO.File]::WriteAllText($resultFile, ($result | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($true))
 }
@@ -42,7 +52,7 @@ $linkCreated = $false
 $restorePolicies = $false
 $restorePermissions = $false
 try {
-  foreach ($name in @('guard.ps1','checks.ps1','runtime.ps1','firewall-audit.ps1','dashboard.ps1','panel.vbs','probe-stun.mjs','config.json')) {
+  foreach ($name in @('guard.ps1','checks.ps1','runtime.ps1','firewall-audit.ps1','firewall-task.ps1','firewall-sync.ps1','dashboard.ps1','panel.vbs','probe-stun.mjs','config.json')) {
     $path = Join-Path $igRoot $name
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw ('缺少程序文件 ' + $name) }
     if ($name -like '*.ps1') {
@@ -53,6 +63,8 @@ try {
   }
   $cfg = Get-Content -LiteralPath (Join-Path $igRoot 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
   if (!$cfg.probes) { throw '配置中缺少探针。' }
+  $oldFirewall = Get-IgFirewallTask
+  $result.firewallSync = [bool]($oldFirewall -and $oldFirewall.State -ne 'Disabled')
   $old = Get-IgTask
   $oldXml = if ($old) { Export-ScheduledTask -TaskName $igTask -TaskPath '\' }
   $wasRunning = $old -and $old.State -in @('Running','Queued')
@@ -99,6 +111,12 @@ try {
     $result.phase='start'
     Start-IgRuntime
     $result.running=$true
+  }
+  # Ordinary upgrades preserve the selected mode. Never opt a user in implicitly.
+  if ($EnableClaudeFirewall -or $DisableClaudeFirewall) {
+    $result.phase='firewall'
+    if ($EnableClaudeFirewall) { Set-IgFirewallMode Enable } else { Set-IgFirewallMode Disable }
+    $result.firewallSync = [bool]$EnableClaudeFirewall
   }
   $result.phase='complete'
   $result.ok=$true

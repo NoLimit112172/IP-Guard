@@ -202,7 +202,7 @@ if(!$owns){exit 0}
 $probe=$null;$audit=$null;$nextProbe=$script:Started;$nextAudit=$script:Started
 $lastTick=$script:Started;$net='';$force=$true
 try{
-  Write-Log 'IP-Guard 2.1 启动'
+  Write-Log 'IP-Guard 2.2.0 启动'
   Invoke-Locked {
     $s=Get-GuardState
     $s.okStreak=0;$s.failStreak=0;$s.verdict='unknown';$s.lastVerdictOk=$false
@@ -211,7 +211,7 @@ try{
   }
   while($true){
     $now=Get-Date
-    Write-GuardJson $script:Heartbeat @{ts=$now.ToString('o');startedAt=$script:Started.ToString('o');pid=$PID;version='2.1'}
+    Write-GuardJson $script:Heartbeat @{ts=$now.ToString('o');startedAt=$script:Started.ToString('o');pid=$PID;version='2.2.0'}
     $newNet=try{Get-NetworkKey}catch{'unavailable'}
     if(($net -and $newNet -ne $net) -or ($now-$lastTick).TotalSeconds -gt 15 -or $now -lt $lastTick){
       Write-Log '网络发生变化或系统唤醒，丢弃旧采样并复检' 'WARN'

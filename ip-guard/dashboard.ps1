@@ -19,6 +19,7 @@ $Maintenance = Join-Path $Root 'maintenance.ps1'
 $PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $HeartbeatFile = Join-Path $Root 'state\heartbeat.json'
 $FirewallFile = Join-Path $Root 'state\firewall.json'
+$InstallFile = Join-Path $Root 'state\install-result.json'
 $PanelDir = Join-Path $env:LOCALAPPDATA 'IP-Guard'
 $DbgFile = Join-Path $PanelDir 'panel-debug.log'
 try {
@@ -123,6 +124,8 @@ function Get-Snapshot {
     manual = [bool]$j.manual; reasons = @($j.reasons | Where-Object { $_ }); okStreak = [int]$j.okStreak; legacy = $null -ne $j -and -not $j.verdict
   }
   if (-not $s.firewall) { $s.firewall = Read-PanelJson $FirewallFile }
+  $install = if ($InstallFile) { Read-PanelJson $InstallFile }
+  $s.firewallSync = ($true.Equals($install.ok) -and $true.Equals($install.firewallSync))
   if ($s.lastCheck) {
     $s.age = ($now - $s.lastCheck).TotalSeconds
     $ttl = [int]$Cfg.failClosed.staleSec
@@ -457,7 +460,7 @@ $xaml = @'
           </Canvas>
         </Viewbox>
         <TextBlock FontSize="22" Text="IP-Guard" FontWeight="Bold" VerticalAlignment="Center"/>
-        <TextBlock x:Name="Version" Text="v2.1.1" Style="{StaticResource Fine}" Foreground="#8295AF" Margin="9,5,0,0"/>
+        <TextBlock x:Name="Version" Text="v2.2.0" Style="{StaticResource Fine}" Foreground="#8295AF" Margin="9,5,0,0"/>
       </StackPanel>
       <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
         <Button x:Name="BtnPrivate" Style="{StaticResource Ghost}" Content="显示 IP" Margin="0,0,10,0"
@@ -1008,7 +1011,7 @@ function Render {
            @($probes | ForEach-Object { @($_.name,$_.ip,$_.loc,$_.ok,$_.path,$_.fallback) -join ' ' }) +
            @($s.problems) + @($s.warnings) + $script:ManualLines) -join '|'
 
-  $sig += "|$script:MaskIP|$($s.firewall.ts)|$($s.running)|$($s.manual)|$($s.reasons -join ' ')|$($probes.recovery -join ',')"
+  $sig += "|$script:MaskIP|$($s.firewallSync)|$($s.firewall.ts)|$($s.running)|$($s.manual)|$($s.reasons -join ' ')|$($probes.recovery -join ',')"
   if ($sig -eq $script:LastSig) { return }
   $E_StatusDot.Fill=$col
   $halo=$col.Clone();$halo.Opacity=.16;$E_DotHalo.Background=$halo
@@ -1053,7 +1056,12 @@ function Render {
   $fwDetail=if($s.firewall.status -eq 'ok'){'Claude · IPv4 / IPv6 / UDP'}elseif($s.firewall.note){$s.firewall.note}else{$fwRow[0]}
   [void]$E_LeakRows.Children.Add((New-PolicyRow 'dns' 'DNS' $dnsDetail $dnsRow $s.dns))
   [void]$E_LeakRows.Children.Add((New-PolicyRow 'stun' 'STUN · UDP' $stunDetail $stunRow $s.webrtc))
-  [void]$E_LeakRows.Children.Add((New-PolicyRow 'fw' '防火墙' $fwDetail $fwRow $s.firewall))
+  $fwTitle = if ($s.firewallSync) { '防火墙 · 自动补规则' } else { '防火墙' }
+  $fwControl = New-PolicyRow 'fw' $fwTitle $fwDetail $fwRow $s.firewall
+  if ($s.firewallSync) {
+    $fwControl.ToolTip += [Environment]::NewLine + '安装时已选择自动补齐 IPv4 和 IPv6 规则。UDP 需单独配置，实际核验结果以右侧状态为准。'
+  }
+  [void]$E_LeakRows.Children.Add($fwControl)
   $E_ProblemRows.Children.Clear()
   $troubles=@($s.problems)
   if($s.enforcementError){$troubles+=$s.enforcementError}

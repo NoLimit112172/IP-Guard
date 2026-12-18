@@ -1,5 +1,5 @@
 ﻿{
-  "_readme": "IP-Guard 2.1 | 编辑后重新安装，应用配置。未启用系统代理时允许系统路由（含 TUN）。",
+  "_readme": "IP-Guard 2.2.0 | 编辑后重新安装，应用配置。未启用系统代理时允许系统路由（含 TUN）。",
   "requestTimeoutSec": 8,
   "checkIntervalSec": 60,
   "killPollSec": 2,

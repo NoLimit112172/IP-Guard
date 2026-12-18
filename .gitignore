@@ -11,6 +11,11 @@
 !/ip-guard/config.json
 !/ip-guard/dashboard.ps1
 !/ip-guard/firewall-audit.ps1
+!/ip-guard/firewall-sync.ps1
+!/ip-guard/firewall-task.ps1
+!/ip-guard/install-firewall.cmd
+!/ip-guard/tests/firewall-sync.test.ps1
+!/ip-guard/tests/firewall-task.test.ps1
 !/ip-guard/guard.ps1
 !/ip-guard/guard.vbs
 !/ip-guard/install.cmd

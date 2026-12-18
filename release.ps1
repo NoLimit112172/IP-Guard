@@ -2,13 +2,18 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 $source = Join-Path $PSScriptRoot 'ip-guard'
-$target = Join-Path $PSScriptRoot 'IP-Guard-2.1.1.zip'
+$target = Join-Path $PSScriptRoot 'IP-Guard-2.2.0.zip'
 $files = @(
     'check.cmd'
     'checks.ps1'
     'config.json'
     'dashboard.ps1'
     'firewall-audit.ps1'
+    'firewall-sync.ps1'
+    'firewall-task.ps1'
+    'install-firewall.cmd'
+    'tests/firewall-sync.test.ps1'
+    'tests/firewall-task.test.ps1'
     'guard.ps1'
     'guard.vbs'
     'install.cmd'
@@ -57,7 +62,7 @@ try {
                 $sha = [Security.Cryptography.SHA256]::Create()
                 try { $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($config))).Replace('-', '') }
                 finally { $sha.Dispose() }
-                if ($hash -ne '34d1e9f26ca195b7da9b9a039015fe4c6e050247f1bf5d559fd4144529df7180') { throw '请恢复仓库默认配置后再打包，避免分享个人设置。' }
+                if ($hash -ne '182301b7fd8c4aa66735d1a30ae858702e991b34c1ad82078a8146f953ef7f6e') { throw '请恢复仓库默认配置后再打包，避免分享个人设置。' }
             }
             $item = $zip.CreateEntry($name)
             # Normalize ZIP times so local file metadata is never published.
@@ -69,4 +74,4 @@ try {
     $outFile = [IO.File]::Open($target, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
     try { $buffer.WriteTo($outFile) } finally { $outFile.Dispose() }
 } finally { $buffer.Dispose() }
-Write-Host '已生成 IP-Guard-2.1.1.zip'
+Write-Host '已生成 IP-Guard-2.2.0.zip'

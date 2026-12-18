@@ -30,7 +30,7 @@ function Get-IgProjectItems {
   }
   $allowed = @(
     'guard.ps1','dashboard.ps1','install.ps1','uninstall.ps1','maintenance.ps1','runtime.ps1','checks.ps1',
-    'firewall-audit.ps1','config.json','guard.vbs','panel.vbs','probe-stun.mjs','probe-stun.next.mjs','README.md',
+    'firewall-audit.ps1','firewall-sync.ps1','firewall-task.ps1','install-firewall.cmd','config.json','guard.vbs','panel.vbs','probe-stun.mjs','probe-stun.next.mjs','README.md',
     'status.cmd','unblock.cmd','check.cmd','install.cmd','uninstall.cmd','启动面板.cmd','面板.cmd','自检.cmd',
     '快速开始-同学版.txt','dashboard.fancy.bak.ps1','dashboard.textbox.bak.ps1','docs\panel.png','dist\ip-guard-share.zip'
   )
@@ -116,7 +116,7 @@ function Start-IgRuntime {
     if ([IO.File]::GetLastWriteTimeUtc($heartbeat) -lt $started) { continue }
     try {
       $beat = [IO.File]::ReadAllText($heartbeat) | ConvertFrom-Json
-      if ($beat.version -eq '2.1' -and $beat.pid -and (Get-IgTask).State -eq 'Running') { return }
+      if ($beat.version -eq '2.2.0' -and $beat.pid -and (Get-IgTask).State -eq 'Running') { return }
     } catch { continue }
   }
   throw '未收到新的守护心跳，请检查计划任务和日志。'

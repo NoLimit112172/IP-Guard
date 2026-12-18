@@ -21,6 +21,8 @@ foreach ($item in $functions) { . ([scriptblock]::Create($item.Extent.Text)) }
 $HeartbeatFile = 'beat'
 $StateFile = 'snapshot'
 $FirewallFile = 'rules'
+$InstallFile = 'installation'
+$installRecord = $null
 $Interval = 60
 $Cfg = @{
   failClosed = @{ staleSec = 180 }; autoRecover = @{ enabled = $true; okChecks = 3 }
@@ -47,6 +49,7 @@ function Read-PanelJson([string]$path) {
     'beat' { return $beat }
     'snapshot' { return $state }
     'rules' { return $null }
+    'installation' { return $installRecord }
     default { throw '禁止访问真实状态。' }
   }
 }
@@ -62,6 +65,13 @@ function Assert-Value($got, $want) {
   if ($got -ne $want) { throw ('Expected {0}, got {1}' -f $want,$got) }
   $script:checks++
 }
+Assert-Value (Get-Snapshot).firewallSync $false
+$installRecord=@{ok=$true;firewallSync=$true}
+Assert-Value (Get-Snapshot).firewallSync $true
+$installRecord.ok=$false
+Assert-Value (Get-Snapshot).firewallSync $false
+$installRecord=@{ok=$true;firewallSync=$false}
+Assert-Value (Get-Snapshot).firewallSync $false
 # The privacy switch applies to probe rows, diagnostics and manual checks.
 $script:MaskIP=$true
 foreach ($address in '203.0.113.42','2001:db8::42','::ffff:192.0.2.1','2001:db8:1:2:3:4:5:6') {
