@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AssemblyName>IP-Guard-Setup</AssemblyName>
+    <RootNamespace>IPGuard.Setup</RootNamespace>
+    <ApplicationManifest>..\IPGuard.App\app.manifest</ApplicationManifest>
+    <ApplicationIcon Condition="Exists('..\IPGuard.App\Assets\ipguard.ico')">..\IPGuard.App\Assets\ipguard.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(PayloadDirectory)' != ''">
+    <EmbeddedResource Include="$(PayloadDirectory)\IP-Guard.exe;$(PayloadDirectory)\IPGuard.ServiceHost.exe;$(PayloadDirectory)\probe-stun.mjs;$(PayloadDirectory)\manifest.json" LogicalName="Payload.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

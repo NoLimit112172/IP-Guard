@@ -1,0 +1,74 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Deep Graphite Blue + Mint Green / Ice Blue -->
+  <Color x:Key="CanvasColor">#0B1117</Color>
+  <Color x:Key="RailColor">#0E161F</Color>
+  <Color x:Key="CardColor">#121C27</Color>
+  <Color x:Key="ElevatedColor">#162331</Color>
+  <Color x:Key="HoverColor">#1B2B3D</Color>
+  <Color x:Key="BorderColor">#1F3042</Color>
+  <Color x:Key="BorderSubtleColor">#182534</Color>
+
+  <Color x:Key="TextPrimaryColor">#F1F5F9</Color>
+  <Color x:Key="TextSecondaryColor">#94A3B8</Color>
+  <Color x:Key="TextMutedColor">#64748B</Color>
+
+  <Color x:Key="AccentMintColor">#2EE6A6</Color>
+  <Color x:Key="AccentMintSoftColor">#12342C</Color>
+  <Color x:Key="AccentMintBorderColor">#1E6050</Color>
+
+  <Color x:Key="AccentIceColor">#38BDF8</Color>
+  <Color x:Key="AccentIceSoftColor">#102B40</Color>
+  <Color x:Key="AccentIceBorderColor">#1E5377</Color>
+
+  <Color x:Key="WarnColor">#F59E0B</Color>
+  <Color x:Key="WarnSoftColor">#33240E</Color>
+  <Color x:Key="WarnBorderColor">#6A4816</Color>
+
+  <Color x:Key="DangerColor">#F87171</Color>
+  <Color x:Key="DangerSoftColor">#38181D</Color>
+  <Color x:Key="DangerBorderColor">#742831</Color>
+
+  <Color x:Key="HeroGradStart">#132634</Color>
+  <Color x:Key="HeroGradEnd">#0F1A25</Color>
+  <Color x:Key="BannerBgColor">#112435</Color>
+  <Color x:Key="BannerBorderColor">#1E4362</Color>
+
+  <SolidColorBrush x:Key="CanvasBrush" Color="{StaticResource CanvasColor}" />
+  <SolidColorBrush x:Key="RailBrush" Color="{StaticResource RailColor}" />
+  <SolidColorBrush x:Key="CardBrush" Color="{StaticResource CardColor}" />
+  <SolidColorBrush x:Key="ElevatedBrush" Color="{StaticResource ElevatedColor}" />
+  <SolidColorBrush x:Key="HoverBrush" Color="{StaticResource HoverColor}" />
+  <SolidColorBrush x:Key="BorderBrush" Color="{StaticResource BorderColor}" />
+  <SolidColorBrush x:Key="BorderSubtleBrush" Color="{StaticResource BorderSubtleColor}" />
+
+  <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource TextPrimaryColor}" />
+  <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource TextSecondaryColor}" />
+  <SolidColorBrush x:Key="TextMutedBrush" Color="{StaticResource TextMutedColor}" />
+
+  <SolidColorBrush x:Key="AccentMintBrush" Color="{StaticResource AccentMintColor}" />
+  <SolidColorBrush x:Key="AccentMintSoftBrush" Color="{StaticResource AccentMintSoftColor}" />
+  <SolidColorBrush x:Key="AccentMintBorderBrush" Color="{StaticResource AccentMintBorderColor}" />
+
+  <SolidColorBrush x:Key="AccentIceBrush" Color="{StaticResource AccentIceColor}" />
+  <SolidColorBrush x:Key="AccentIceSoftBrush" Color="{StaticResource AccentIceSoftColor}" />
+  <SolidColorBrush x:Key="AccentIceBorderBrush" Color="{StaticResource AccentIceBorderColor}" />
+
+  <SolidColorBrush x:Key="WarnBrush" Color="{StaticResource WarnColor}" />
+  <SolidColorBrush x:Key="WarnSoftBrush" Color="{StaticResource WarnSoftColor}" />
+  <SolidColorBrush x:Key="WarnBorderBrush" Color="{StaticResource WarnBorderColor}" />
+
+  <SolidColorBrush x:Key="DangerBrush" Color="{StaticResource DangerColor}" />
+  <SolidColorBrush x:Key="DangerSoftBrush" Color="{StaticResource DangerSoftColor}" />
+  <SolidColorBrush x:Key="DangerBorderBrush" Color="{StaticResource DangerBorderColor}" />
+
+  <SolidColorBrush x:Key="BannerBgBrush" Color="{StaticResource BannerBgColor}" />
+  <SolidColorBrush x:Key="BannerBorderBrush" Color="{StaticResource BannerBorderColor}" />
+  <SolidColorBrush x:Key="PrimaryBtnForegroundBrush" Color="#071812" />
+
+  <LinearGradientBrush x:Key="HeroBackgroundBrush" StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#122836" Offset="0" />
+    <GradientStop Color="#101E2B" Offset="0.55" />
+    <GradientStop Color="#0D1924" Offset="1" />
+  </LinearGradientBrush>
+</ResourceDictionary>

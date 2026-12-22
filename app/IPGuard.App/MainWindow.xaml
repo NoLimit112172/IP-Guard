@@ -1,0 +1,135 @@
+<Window x:Class="IPGuard.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="IP-Guard 3.0"
+        Width="1260" Height="820"
+        MinWidth="920" MinHeight="620"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource CanvasBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="{StaticResource UiFont}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+  <Grid>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="216" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+
+    <!-- Left Slim Navigation Rail -->
+    <Border Grid.Column="0" Background="{DynamicResource RailBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0">
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="*" />
+          <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Brand Header -->
+        <StackPanel Grid.Row="0" Margin="16,18,14,16">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <ContentControl x:Name="BrandLogoHost" Width="30" Height="30" VerticalAlignment="Center" />
+            <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+              <TextBlock Text="IP-Guard" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+              <StackPanel Orientation="Horizontal" Margin="0,1,0,0">
+                <Border Background="{DynamicResource AccentIceSoftBrush}" BorderBrush="{DynamicResource AccentIceBorderBrush}"
+                        BorderThickness="1" CornerRadius="4" Padding="5,1">
+                  <TextBlock x:Name="ReleaseLabel" Text="3.0" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentIceBrush}" />
+                </Border>
+              </StackPanel>
+            </StackPanel>
+          </StackPanel>
+        </StackPanel>
+
+        <!-- Nav Buttons -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel x:Name="NavPanel" Margin="0,4,0,12">
+            <RadioButton x:Name="NavOverview" Style="{StaticResource NavRailButton}" IsChecked="True" Tag="overview" Click="OnNavClick" />
+            <RadioButton x:Name="NavDiagnostics" Style="{StaticResource NavRailButton}" Tag="diagnostics" Click="OnNavClick" />
+            <RadioButton x:Name="NavBreaker" Style="{StaticResource NavRailButton}" Tag="breaker" Click="OnNavClick" />
+            <RadioButton x:Name="NavStatistics" Style="{StaticResource NavRailButton}" Tag="statistics" Click="OnNavClick" />
+            <Separator Margin="18,10" Background="{DynamicResource BorderSubtleBrush}" />
+            <RadioButton x:Name="NavSettings" Style="{StaticResource NavRailButton}" Tag="settings" Click="OnNavClick" />
+          </StackPanel>
+        </ScrollViewer>
+
+        <!-- Bottom Rail Status & Quick Theme Toggle -->
+        <Border Grid.Row="2" Margin="12,8,12,14" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                BorderThickness="1" CornerRadius="10" Padding="12,10">
+          <StackPanel>
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <Ellipse x:Name="RailStatusDot" Width="8" Height="8" VerticalAlignment="Center" Fill="{DynamicResource AccentMintBrush}" />
+              <TextBlock x:Name="RailStatusText" Grid.Column="1" Margin="8,0,0,0" Text="正在连接" FontSize="12" FontWeight="SemiBold"
+                         Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+            </Grid>
+            <TextBlock x:Name="RailSubStatusText" Margin="0,4,0,0" Text="服务状态待确认" FontSize="11"
+                       Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+            <Grid Margin="0,10,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <TextBlock x:Name="VersionText" Text="v3.0.0" FontSize="10.5" FontFamily="{StaticResource MonoFont}"
+                         VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" />
+              <Button x:Name="QuickThemeBtn" Grid.Column="1" Style="{StaticResource GhostButton}" Padding="8,4"
+                      ToolTip="切换深色/浅色主题" Click="OnQuickThemeToggleClick" />
+            </Grid>
+          </StackPanel>
+        </Border>
+      </Grid>
+    </Border>
+
+    <!-- Main Content Area -->
+    <Grid Grid.Column="1">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+      </Grid.RowDefinitions>
+
+      <!-- Service Status and Actions -->
+      <Border Grid.Row="0" Background="{DynamicResource RailBrush}" BorderBrush="{DynamicResource BorderBrush}"
+              BorderThickness="0,0,0,1" Padding="20,10">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+
+          <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+            <Border Background="{DynamicResource BannerBgBrush}" BorderBrush="{DynamicResource BannerBorderBrush}"
+                    BorderThickness="1" CornerRadius="6" Padding="9,4" Margin="0,2,8,2">
+              <StackPanel Orientation="Horizontal">
+                <Ellipse Width="6" Height="6" Fill="{DynamicResource AccentIceBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <TextBlock x:Name="ModeLabel" Text="Windows 服务" FontSize="11.5" FontWeight="SemiBold"
+                           Foreground="{DynamicResource AccentIceBrush}" VerticalAlignment="Center" />
+              </StackPanel>
+            </Border>
+
+            <Border x:Name="SourcePill" Background="{DynamicResource ElevatedBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="1" CornerRadius="6" Padding="9,4" Margin="0,2,8,2">
+              <TextBlock x:Name="SourcePillText" Text="等待检测" FontSize="11.5" FontWeight="Medium"
+                         Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+            </Border>
+
+            <TextBlock x:Name="LastSyncText" Text="上次读取：--" FontSize="11.5"
+                       Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="4,2,0,2" />
+          </WrapPanel>
+
+          <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="MaskIpBtn" Style="{StaticResource GhostButton}" Padding="10,5" Margin="6,2,0,2" Click="OnToggleMaskIpClick" />
+            <Button x:Name="RefreshBtn" Style="{StaticResource PrimaryButton}" Padding="12,5" Margin="6,2,0,2" Click="OnManualRefreshClick" />
+          </WrapPanel>
+        </Grid>
+      </Border>
+
+      <!-- Active Page Scroll Container -->
+      <ScrollViewer x:Name="PageScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ContentControl x:Name="PageContentHost" Margin="22,18,22,26" />
+      </ScrollViewer>
+    </Grid>
+  </Grid>
+</Window>

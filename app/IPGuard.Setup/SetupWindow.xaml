@@ -1,0 +1,48 @@
+<Window x:Class="IPGuard.Setup.SetupWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="IP-Guard 3.0   ·   安装与卸载"
+ Width="625" Height="590" MinHeight="425" MinWidth="555" WindowStartupLocation="CenterScreen"
+ Background="#0C131D" Foreground="#E9F2FD" FontFamily="Microsoft YaHei UI" FontSize="14">
+ <Window.Resources>
+   <Style TargetType="Button">
+     <Setter Property="Padding" Value="22,11"/><Setter Property="FontWeight" Value="SemiBold"/>
+     <Setter Property="Cursor" Value="Hand"/>
+     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+       <Border Name="surface" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+        <ContentPresenter HorizontalAlignment="Center"/>
+       </Border>
+       <ControlTemplate.Triggers>
+         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="surface" Property="Opacity" Value=".85"/></Trigger>
+         <Trigger Property="IsEnabled" Value="False"><Setter TargetName="surface" Property="Opacity" Value=".4"/></Trigger>
+       </ControlTemplate.Triggers>
+     </ControlTemplate></Setter.Value></Setter>
+   </Style>
+   <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style>
+ </Window.Resources>
+ <Grid Margin="30,24">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <StackPanel>
+   <TextBlock Foreground="#49E3B0" FontWeight="Bold" FontSize="12" Text="IP-GUARD  /  3.0     •     WINDOWS x64"/>
+   <TextBlock FontSize="25" FontWeight="Bold" Margin="0,9,0,18" Text="安装面板与 Windows 守护服务"/>
+  </StackPanel>
+  <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+   <StackPanel>
+    <Border CornerRadius="10" Padding="16" Background="#14202F">
+     <StackPanel>
+      <TextBlock FontWeight="SemiBold" Text="安装前请先保存 Claude 中的工作。"/>
+      <TextBlock Margin="0,8,0,0" Foreground="#B7C9DF" LineHeight="23" Text="需已安装 Claude Desktop（MSIX），并启用 Windows 本机 HTTP 代理和防火墙。请先卸载 2.x。程序会通过代理向外部站点检测出口和 DNS，在本机记录检测结果。"/>
+      <TextBlock Margin="0,9,0,0" Foreground="#FFCF86" LineHeight="23" Text="服务会开机启动，维护 Claude 出站阻断规则。熔断会修改系统 hosts，并尝试结束当前用户的 Claude Desktop 进程。只关闭面板不会停用守护。"/>
+     </StackPanel>
+    </Border>
+    <CheckBox x:Name="Stun" Foreground="#DAE6F5" Margin="2,16,2,6" VerticalContentAlignment="Center" Content="同时启用 STUN / UDP 探测（可选）"/>
+    <TextBlock Foreground="#99AEC7" Margin="21,0,4,15" FontSize="12" LineHeight="20" Text="需要 Node.js 和受支持的本机 TUN 拒绝规则。未核实会显示未知，并可能影响自动恢复。关闭时无法判断 UDP 出口。"/>
+    <TextBlock x:Name="Status" Margin="2,0" LineHeight="22" Foreground="#86CCFF" Text="安装到 C:\Program Files\IP-Guard-3.0。安装时需要管理员确认。"/>
+   </StackPanel>
+  </ScrollViewer>
+  <StackPanel Grid.Row="2">
+   <ProgressBar x:Name="Progress" Height="3" Visibility="Hidden" IsIndeterminate="True" Margin="0,12" Foreground="#41DFA9"/>
+   <DockPanel><Button Name="Remove" DockPanel.Dock="Left" Click="RemoveClick" Background="#223145" Foreground="#DFEAF8" Content="卸载 3.0"/>
+    <Button Name="Install" HorizontalAlignment="Right" Click="InstallClick" Background="#39E1AF" Foreground="#071F1D" Content="安装并启用保护"/>
+   </DockPanel>
+  </StackPanel>
+ </Grid>
+</Window>

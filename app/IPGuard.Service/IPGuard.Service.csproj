@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>IPGuard.Service</RootNamespace>
+    <AssemblyName>IPGuard.Service</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\IPGuard.Core\IPGuard.Core.csproj" />
+    <ProjectReference Include="..\IPGuard.Engine\IPGuard.Engine.csproj" />
+  </ItemGroup>
+</Project>

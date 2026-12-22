@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AssemblyName>IPGuard.ServiceHost</AssemblyName>
+    <RootNamespace>IPGuard.ServiceHost</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\IPGuard.Core\IPGuard.Core.csproj" />
+    <ProjectReference Include="..\IPGuard.Engine\IPGuard.Engine.csproj" />
+    <ProjectReference Include="..\IPGuard.Service\IPGuard.Service.csproj" />
+  </ItemGroup>
+</Project>
